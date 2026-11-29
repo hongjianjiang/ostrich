@@ -53,7 +53,103 @@ object ReplaceAllCGPreOp {
   import Regex2PFA.completeInfo
 
   def apply(pat : completeInfo, rep : Seq[UpdateOp]) : PreOp = {
-    StreamingTransducerPreOp(buildPSST(pat, rep))
+    val transducer = buildPSST(pat, rep)
+    sys.env.get("OSTRICH_PSST_DOT").foreach { path =>
+      java.nio.file.Files.write(
+        java.nio.file.Paths.get(path),
+        transducer.toDot.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    }
+    sys.env.get("OSTRICH_PSST_JSON").foreach { path =>
+      val json = anchorPsstJson(transducer)
+      java.nio.file.Files.write(
+        java.nio.file.Paths.get(path),
+        json.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    }
+    StreamingTransducerPreOp(transducer)
+  }
+
+  /** A lossless, fixed-alphabet export for the one-variable transducers used
+   *  by the anchor-3 proof audit. Unsupported updates fail closed. Priorities
+   *  are retained, although the Lean check overapproximates all runs. */
+  private def anchorPsstJson(t : PrioStreamingTransducer) : String = {
+    require(t.numvars == 1)
+    type State = PrioStreamingTransducer#State
+    case class Row(from : Int, to : Int, kind : String, action : String,
+                   updates : String, lo : Int, hi : Int,
+                   phase : String, priority : Int) {
+      def json : String =
+        s"""{"from":$from,"to":$to,"kind":"$kind",""" +
+        s""""action":"$action","updates":$updates,"lo":$lo,"hi":$hi,""" +
+        s""""phase":"$phase","priority":$priority}"""
+    }
+    def rawUpdates(ops : Seq[Seq[UpdateOp]]) : String = {
+      require(ops.size == 1)
+      val entries = ops.head.map {
+        case RefVariable(index) => s"""{"kind":"ref","value":$index}"""
+        case Offset(index) => s"""{"kind":"offset","value":$index}"""
+        case Constant(letter) => s"""{"kind":"constant","value":${letter.toInt}}"""
+        case other => throw new IllegalArgumentException(
+          "unsupported PSST raw update: " + other)
+      }
+      entries.mkString("[", ",", "]")
+    }
+    def action(ops : Seq[Seq[UpdateOp]]) : String = {
+      require(ops.size == 1)
+      ops.head.toList match {
+        case List(RefVariable(0)) => "keep"
+        case List(RefVariable(0), Offset(0)) => "copy"
+        case List(RefVariable(0), Constant('b')) => "emitB"
+        case other => throw new IllegalArgumentException(
+          "unsupported PSST output update: " + other)
+      }
+    }
+
+    val ids = new MHashMap[State, Int]
+    val queue = new scala.collection.mutable.Queue[State]
+    def id(s : State) : Int = ids.getOrElseUpdate(s, {
+      val next = ids.size
+      queue.enqueue(s)
+      next
+    })
+    id(t.initialState)
+    val rows = new scala.collection.mutable.ArrayBuffer[Row]
+    while (queue.nonEmpty) {
+      val state = queue.dequeue()
+      val from = ids(state)
+      val (pre, sigma, post) = t.lblTrans.getOrElse(state,
+        (Set.empty[PrioStreamingTransducer#ETransition],
+         Set.empty[PrioStreamingTransducer#SigmaTransition],
+         Set.empty[PrioStreamingTransducer#ETransition]))
+      for ((ops, priority, dest) <- pre.toSeq.sortBy(x => -x._2.toLong))
+        rows += Row(from, id(dest), "epsilon", action(ops),
+                    rawUpdates(ops), 0, 0,
+                    "pre", priority)
+      for ((label, ops, priority, dest) <-
+           sigma.toSeq.sortBy(x => -x._3.toLong)) {
+        val (kind, lo, hi) = label match {
+          case NormalLabel((lower, upper)) =>
+            ("input", lower.toInt, upper.toInt)
+          case BeginAnchor => ("begin", 0, 0)
+          case EndAnchor => ("end", 0, 0)
+        }
+        rows += Row(from, id(dest), kind, action(ops),
+                    rawUpdates(ops), lo, hi,
+                    "sigma", priority)
+      }
+      for ((ops, priority, dest) <- post.toSeq.sortBy(x => -x._2.toLong))
+        rows += Row(from, id(dest), "epsilon", action(ops),
+                    rawUpdates(ops), 0, 0,
+                    "post", priority)
+    }
+    val accepting = t.acceptingStates.toSeq.map { case (state, ops) =>
+      val stateId = id(state)
+      val update = rawUpdates(Seq(ops))
+      (stateId, s"""{"state":$stateId,"updates":$update}""")
+    }.sortBy(_._1)
+    require(ids.size == t.lblTrans.size)
+    s"""{"format":"ostrich-psst-anchor-v2","stateCount":${ids.size},""" +
+      s""""initial":0,"accepting":[${accepting.map(_._2).mkString(",")}],""" +
+      s""""transitions":[${rows.map(_.json).mkString(",")}] }"""
   }
 
   def buildPSST(pat : completeInfo, rep : Seq[UpdateOp]) : PrioStreamingTransducer = {

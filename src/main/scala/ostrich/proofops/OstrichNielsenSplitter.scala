@@ -582,11 +582,22 @@ class OstrichNielsenSplitter(goal : Goal,
 
       import TerForConvenience._
       implicit val o = order
+      // The split rests on the length literal `str_len(zeroSym, l)`, so that
+      // literal is its assumption; otherwise the exported axiom
+      // `zeroSym = "" | l > 0` is false as printed. Without a length literal,
+      // split on emptiness itself.
+      val zeroLengthLits = lengthLits filter (_(0) == zeroSym)
       List(
-        Plugin.AxiomSplit(List(),
-                          List((zeroSym === strDatabase.str2Id(""), List()),
-                               (lengthFor(zeroSym) > 0,             List())),
-                          theory)
+        if (zeroLengthLits.nonEmpty)
+          Plugin.AxiomSplit(zeroLengthLits.take(1),
+                            List((zeroSym === strDatabase.str2Id(""), List()),
+                                 (zeroLengthLits.head(1) > 0,         List())),
+                            theory)
+        else
+          Plugin.AxiomSplit(List(),
+                            List((zeroSym === strDatabase.str2Id(""), List()),
+                                 (zeroSym =/= strDatabase.str2Id(""), List())),
+                            theory)
       )
     } else {
       val split    = chooseSplit(splitLit1, splitLit2, lengthRed)

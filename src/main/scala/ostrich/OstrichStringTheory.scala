@@ -397,6 +397,29 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
   private val strInReTranslator  = new OstrichStrInReTranslator(this)
   private val cutter             = new OstrichCut(this)
 
+  /**
+   * The inherited cycle breaking emits a bare <code>AddFormula</code>,
+   * which cannot be executed when proofs are constructed. Emit the same
+   * inference as a theory axiom. Its premises are all concatenation atoms
+   * of the goal (a superset of the broken cycles, which the derived facts
+   * need), passed as separate literals: Princess splits on a compound
+   * assumption and, in proof mode, applies the RemoveFacts in the branch
+   * refuting it, so that branch need not close.
+   */
+  override protected def breakCyclicEquations(goal : Goal)
+                                             : Option[Seq[Plugin.Action]] =
+    for (actions <- super.breakCyclicEquations(goal)) yield actions match {
+      case Seq(remove @ Plugin.RemoveFacts(_), Plugin.AddFormula(f)) => {
+        val predConj = goal.facts.predConj
+        val cycleAtoms =
+          (predConj positiveLitsWithPred _str_++) ++
+          (predConj positiveLitsWithPred _str_cons)
+        List(Plugin.AddAxiom(cycleAtoms, f.negate, this), remove)
+      }
+      case other =>
+        other
+    }
+
   def plugin = Some(new Plugin {
 
     private val modelCache =
@@ -411,7 +434,8 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
       lazy val predToEq =
         new OstrichPredtoEqConverter(goal, OstrichStringTheory.this, theoryFlags)
 
-      goalState(goal) match {
+      val state = goalState(goal)
+      val actions = state match {
 
         case Plugin.GoalState.Eager =>
           strInReTranslator.handleGoal(goal)           elseDo
@@ -434,6 +458,10 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
           cutter.handleGoal(goal, true)
 
       }
+      if (sys.env.contains("OSTRICH_GOAL_TRACE"))
+        Console.err.println("OSTRICH_GOAL_TRACE state=" + state +
+                            " facts=" + goal.facts + " actions=" + actions)
+      actions
     }
 
   })

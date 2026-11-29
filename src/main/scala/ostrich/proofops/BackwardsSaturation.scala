@@ -215,7 +215,8 @@ class BackwardsSaturation(
           case Some(a) =>
             termConstraintMap.get(a).getOrElse(Seq())
         }).toSeq.flatten
-    )
+      ++ regexDefinitionAssumptions(goal)
+    ).distinct
 
     logSaturation("backward propagation") {
       Seq(AxiomSplit(assumptions, argCases, theory))

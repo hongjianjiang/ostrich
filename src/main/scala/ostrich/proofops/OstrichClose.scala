@@ -47,7 +47,7 @@ import scala.collection.mutable.ArrayBuffer
 import scala.collection.mutable.{HashMap => MHashMap}
 
 class OstrichClose(theory : OstrichStringTheory)  {
-  import theory.{str_in_re_id, autDatabase}
+  import theory.{str_in_re_id, str_contains, autDatabase}
   import LinearCombination.Constant
 
   // Atoms with predicate str_in_re, and negated str_in_re_id predicates
@@ -57,6 +57,15 @@ class OstrichClose(theory : OstrichStringTheory)  {
     val facts: Conjunction = goal.facts
     val predConj: PredConj = facts.predConj
     val order = goal.order
+
+    // Equality propagation can turn a negative containment literal into
+    // !contains(w, w). This is inconsistent for every string w. In
+    // particular, proof construction must not accept such a goal as SAT.
+    val negativeReflexive =
+      predConj.negativeLitsWithPred(str_contains).find(a => a(0) == a(1))
+    if (negativeReflexive.isDefined)
+      return Seq(Plugin.CloseByAxiom(
+        Seq(Conjunction.conj(negativeReflexive.get, order).negate), theory))
 
     val regexGroups = predConj.positiveLitsWithPred(str_in_re_id).groupBy(_(0))
     implicit val lcOrdering = order.lcOrdering

@@ -257,7 +257,8 @@ class ForwardsSaturation(
 
     val conjunctionTerms = List(resFmla) ++ tmpOption.toList
 
-    val assumptions = List(formula) ++ argCons.flatten
+    val assumptions =
+      (List(formula) ++ argCons.flatten ++ regexDefinitionAssumptions(goal)).distinct
     logSaturation("forward propagation") {
       Seq(AddAxiom(
         assumptions,

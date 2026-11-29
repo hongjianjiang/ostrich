@@ -65,7 +65,14 @@ class OstrichPeriodicRewriter(goal : Goal,
   private val regexLitsPerTerm =
     predConj.positiveLitsWithPred(str_in_re_id) groupBy (_(0))
 
-  private val rootCache      = new MHashMap[Term, Option[Seq[Int]]]
+  /**
+   * A periodic root together with the goal facts it was derived from.
+   * Every rewrite below is only valid under these facts, so they have to
+   * be listed as assumptions of the generated axiom.
+   */
+  private type RootInfo = (Seq[Int], Seq[Conjunction])
+
+  private val rootCache      = new MHashMap[Term, Option[RootInfo]]
   private val rootInProgress = new MHashSet[Term]
 
   def handleGoal : Seq[Plugin.Action] =
@@ -74,11 +81,13 @@ class OstrichPeriodicRewriter(goal : Goal,
 
   private def rewriteNegContains : Seq[Plugin.Action] =
     for (lit <- predConj.negativeLitsWithPred(str_contains);
-         if haveSamePeriodicRoot(lit(0), lit(1));
-         act <- rewriteNegContains(lit))
+         rootFacts <- samePeriodicRootFacts(lit(0), lit(1)).toSeq;
+         act <- rewriteNegContains(lit, rootFacts))
     yield act
 
-  private def rewriteNegContains(lit : Atom) : Seq[Plugin.Action] = {
+  private def rewriteNegContains(lit : Atom,
+                                 rootFacts : Seq[Conjunction])
+                               : Seq[Plugin.Action] = {
     val builder = new FormulaBuilder(goal, theory)
     builder.addConjunct(
       builder.lengthOfTerm(lit(0)) < builder.lengthOfTerm(lit(1))
@@ -86,17 +95,19 @@ class OstrichPeriodicRewriter(goal : Goal,
 
     List(
       Plugin.RemoveFacts(!conj(lit)),
-      Plugin.AddAxiom(Seq(!conj(lit)), builder.result, theory)
+      Plugin.AddAxiom(Seq(!conj(lit)) ++ rootFacts, builder.result, theory)
     )
   }
 
   private def rewriteNegPrefixes : Seq[Plugin.Action] =
     for (lit <- predConj.negativeLitsWithPred(str_prefixof);
-         if haveSamePeriodicRoot(lit(0), lit(1));
-         act <- rewriteNegPrefix(lit))
+         rootFacts <- samePeriodicRootFacts(lit(0), lit(1)).toSeq;
+         act <- rewriteNegPrefix(lit, rootFacts))
     yield act
 
-  private def rewriteNegPrefix(lit : Atom) : Seq[Plugin.Action] = {
+  private def rewriteNegPrefix(lit : Atom,
+                               rootFacts : Seq[Conjunction])
+                             : Seq[Plugin.Action] = {
     val builder = new FormulaBuilder(goal, theory)
     builder.addConjunct(
       builder.lengthOfTerm(lit(0)) > builder.lengthOfTerm(lit(1))
@@ -104,17 +115,19 @@ class OstrichPeriodicRewriter(goal : Goal,
 
     List(
       Plugin.RemoveFacts(!conj(lit)),
-      Plugin.AddAxiom(Seq(!conj(lit)), builder.result, theory)
+      Plugin.AddAxiom(Seq(!conj(lit)) ++ rootFacts, builder.result, theory)
     )
   }
 
   private def rewriteNegSuffixes : Seq[Plugin.Action] =
     for (lit <- predConj.negativeLitsWithPred(str_suffixof);
-         if haveSamePeriodicRoot(lit(0), lit(1));
-         act <- rewriteNegSuffix(lit))
+         rootFacts <- samePeriodicRootFacts(lit(0), lit(1)).toSeq;
+         act <- rewriteNegSuffix(lit, rootFacts))
     yield act
 
-  private def rewriteNegSuffix(lit : Atom) : Seq[Plugin.Action] = {
+  private def rewriteNegSuffix(lit : Atom,
+                               rootFacts : Seq[Conjunction])
+                             : Seq[Plugin.Action] = {
     val builder = new FormulaBuilder(goal, theory)
     builder.addConjunct(
       builder.lengthOfTerm(lit(0)) > builder.lengthOfTerm(lit(1))
@@ -122,20 +135,22 @@ class OstrichPeriodicRewriter(goal : Goal,
 
     List(
       Plugin.RemoveFacts(!conj(lit)),
-      Plugin.AddAxiom(Seq(!conj(lit)), builder.result, theory)
+      Plugin.AddAxiom(Seq(!conj(lit)) ++ rootFacts, builder.result, theory)
     )
   }
 
   private def rewriteNegEquations : Seq[Plugin.Action] =
     for (lc <- facts.arithConj.negativeEqs.toSeq;
          (left, right) <- disequalityTerms(lc).toSeq;
-         if haveSamePeriodicRoot(left, right);
-         act <- rewriteNegEquation(lc, left, right))
+         rootFacts <- samePeriodicRootFacts(left, right).toSeq;
+         act <- rewriteNegEquation(lc, left, right, rootFacts))
     yield act
 
   private def rewriteNegEquation(lc : LinearCombination,
                                  left : Term,
-                                 right : Term) : Seq[Plugin.Action] = {
+                                 right : Term,
+                                 rootFacts : Seq[Conjunction])
+                               : Seq[Plugin.Action] = {
     val disequality = conj(lc =/= 0)
     val builder = new FormulaBuilder(goal, theory)
     builder.addConjunct(
@@ -144,7 +159,7 @@ class OstrichPeriodicRewriter(goal : Goal,
 
     List(
       Plugin.RemoveFacts(disequality),
-      Plugin.AddAxiom(Seq(disequality), builder.result, theory)
+      Plugin.AddAxiom(Seq(disequality) ++ rootFacts, builder.result, theory)
     )
   }
 
@@ -158,12 +173,18 @@ class OstrichPeriodicRewriter(goal : Goal,
         None
     }
 
-  private def haveSamePeriodicRoot(left : Term, right : Term) : Boolean =
-    (for (leftRoot <- termPeriodicRoot(left);
-          rightRoot <- termPeriodicRoot(right))
-     yield leftRoot == rightRoot).getOrElse(false)
+  /**
+   * If both terms have the same periodic root, return the facts from which
+   * the two roots were derived.
+   */
+  private def samePeriodicRootFacts(left : Term, right : Term)
+                                   : Option[Seq[Conjunction]] =
+    for ((leftRoot, leftFacts) <- termPeriodicRoot(left);
+         (rightRoot, rightFacts) <- termPeriodicRoot(right);
+         if leftRoot == rightRoot)
+    yield (leftFacts ++ rightFacts).distinct
 
-  private def termPeriodicRoot(term : Term) : Option[Seq[Int]] =
+  private def termPeriodicRoot(term : Term) : Option[RootInfo] =
     rootCache.get(term) match {
       case Some(root) =>
         root
@@ -181,28 +202,33 @@ class OstrichPeriodicRewriter(goal : Goal,
         root
     }
 
-  private def computeTermPeriodicRoot(term : Term) : Option[Seq[Int]] = {
-    val roots = new ArrayBuffer[Seq[Int]]
+  private def computeTermPeriodicRoot(term : Term) : Option[RootInfo] = {
+    val roots = new ArrayBuffer[RootInfo]
 
+    // A string literal is its own justification: the term is a constant.
     strDatabase.term2List(term) match {
       case Some(word) if word.nonEmpty =>
-        roots += AutomataUtils.primitiveRoot(word)
+        roots += ((AutomataUtils.primitiveRoot(word), List()))
       case _ =>
     }
 
     for (lit <- regexLitsPerTerm.getOrElse(term, Vector.empty);
          root <- autDatabase.periodicRoot(lit(1).constant.intValueSafe))
-      roots += root
+      roots += ((root, List(conj(lit))))
 
     for (lit <- concatPerRes.getOrElse(term, Vector.empty);
-         leftRoot <- termPeriodicRoot(lit(0));
-         rightRoot <- termPeriodicRoot(lit(1));
+         (leftRoot, leftFacts) <- termPeriodicRoot(lit(0));
+         (rightRoot, rightFacts) <- termPeriodicRoot(lit(1));
          if leftRoot == rightRoot)
-      roots += leftRoot
+      roots += ((leftRoot, conj(lit) +: (leftFacts ++ rightFacts)))
 
     commonRoot(roots)
   }
 
-  private def commonRoot(roots : Seq[Seq[Int]]) : Option[Seq[Int]] =
-    roots.headOption.filter(root => roots.forall(_ == root))
+  /**
+   * All sources have to agree on the root, as before. Any single source
+   * justifies the root, so the facts of the first one are returned.
+   */
+  private def commonRoot(roots : Seq[RootInfo]) : Option[RootInfo] =
+    roots.headOption.filter { case (root, _) => roots.forall(_._1 == root) }
 }

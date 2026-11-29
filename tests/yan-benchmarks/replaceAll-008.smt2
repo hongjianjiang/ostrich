@@ -8,8 +8,8 @@
 (assert (= z (str.replace_re_longest_all w (str.to.re "*") v)))
 
 (assert (str.in.re y (str.to.re "******")))
-(assert (str.in.re z (str.to.re "\x5c"))) ; \
+(assert (str.in.re z (str.to.re "\u{5c}"))) ; \
 (assert (str.in.re w (str.to.re "**")))
-(assert (str.in.re v (str.to.re "\x5c"))) ; \
+(assert (str.in.re v (str.to.re "\u{5c}"))) ; \
 
 (check-sat)

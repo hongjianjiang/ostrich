@@ -101,18 +101,37 @@ class OstrichStrInReTranslator(theory : OstrichStringTheory) {
           case _ : IllegalRegexException => None
         }
       
-      // TODO: we do not list all required assumptions in AddAxiom!
-      // also the atoms belonging not the regex have to be included
+      // The axiom must also assume the function atoms that define the
+      // regex term a(1) (re_range(l, u, r), the str_cons/str_empty atoms of
+      // l and u, ...): exported theory axioms are closed over all
+      // constants, so without them the axiom claims the membership for
+      // every regex value.
+      val definingAtoms = new scala.collection.mutable.HashMap[Term, Atom]
+      for (b <- predConj.positiveLits;
+           if functionalPredicates contains b.pred)
+        definingAtoms.getOrElseUpdate(b.last.asInstanceOf[Term], b)
+
+      def definitionOf(t : Term) : List[Atom] = {
+        val seen = new scala.collection.mutable.LinkedHashSet[Atom]
+        def visit(s : Term) : Unit = s match {
+          case LinearCombination.Constant(_) => ()
+          case s => for (b <- definingAtoms get s; if seen add b)
+                      for (arg <- b.init) visit(arg.asInstanceOf[Term])
+        }
+        visit(t)
+        seen.toList
+      }
+
       (for (a   <- posLits;
             id  <- autIdFor(a(1), false).toSeq;
-            act <- List(AddAxiom(List(a),
+            act <- List(AddAxiom(a :: definitionOf(a(1)),
                                  str_in_re_id(List(a(0), l(id))),
                                  theory),
                         RemoveFacts(a)))
        yield act) ++
       (for (a   <- negLits;
             id  <- autIdFor(a(1), true).toSeq;
-            act <- List(AddAxiom(List(negate(a, to)),
+            act <- List(AddAxiom(negate(a, to) :: definitionOf(a(1)),
                                  str_in_re_id(List(a(0), l(id))),
                                  theory),
                         RemoveFacts(negate(a, to))))

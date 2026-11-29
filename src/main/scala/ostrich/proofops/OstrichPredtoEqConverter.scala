@@ -43,6 +43,7 @@ import ap.terfor.{ConstantTerm, Formula, TerForConvenience, Term, VariableTerm}
 import ap.terfor.conjunctions.{Conjunction, NegatedConjunctions, ReduceWithConjunction}
 import ap.terfor.preds.Atom
 import ap.terfor.linearcombination.LinearCombination
+import ap.terfor.inequalities.InEqConj
 import ap.types.Sort
 import TerForConvenience._
 import ap.basetypes.IdealInt.ZERO
@@ -274,11 +275,15 @@ class OstrichPredtoEqConverter(goal : Goal,
       List()
     }
 
-  def propStrToIntLength(a : Atom, len : Term) : Seq[Plugin.Action] = {
-    (for (IdealInt(bound) <- goal.reduceWithFacts.upperBound(len);
+  def propStrToIntLength(a : Atom, lengthAtom : Atom) : Seq[Plugin.Action] = {
+    val len = lengthAtom(1)
+    (for ((IdealInt(bound), boundAssumptions) <-
+             goal.reduceWithFacts.upperBoundWithAssumptions(len);
+          if bound >= 0;
           constraint = (a(1) >= -1) & a(1) <= ((IdealInt(10) pow bound) - 1);
           if !goal.reduceWithFacts(constraint).isTrue) yield {
-       Plugin.AddAxiom(List(), // TODO
+       Plugin.AddAxiom(List(a, lengthAtom) ++
+                         (for (lc <- boundAssumptions) yield InEqConj(lc, order)),
                        constraint,
                        theory)
      }).toSeq
@@ -299,9 +304,17 @@ class OstrichPredtoEqConverter(goal : Goal,
                   act <- reduceNegSuffixToEquation(lit)) yield act)
     val c = (for (lit <- predConj.positiveLitsWithPred(FunPred(str_replace));
                   act <- rewriteStrReplace(lit)) yield act)
+    // This bound needs only the conversion atom, independent of string length.
+    val decimalLower = (for (
+      lit <- predConj.positiveLitsWithPred(FunPred(str_to_int));
+      constraint = lit(1) >= -1;
+      if !goal.reduceWithFacts(constraint).isTrue
+    ) yield Plugin.AddAxiom(List(lit), constraint, theory))
+
     val d = (for (lit <- predConj.positiveLitsWithPred(FunPred(str_to_int));
-                  len <- (lengthMap get lit(0)).toSeq;
-                  act <- propStrToIntLength(lit, len)) yield act)
+                  lengthAtom <- lengthLits;
+                  if lengthAtom(0) == lit(0);
+                  act <- propStrToIntLength(lit, lengthAtom)) yield act)
 
     val e = (for (lit <- predConj.positiveLitsWithPred(str_prefixof);
                   act <- reducePosPrefixToEquation(lit)) yield act)
@@ -313,7 +326,7 @@ class OstrichPredtoEqConverter(goal : Goal,
                   act <- reducePosContainsToEquation(lit)) yield act)
 
 
-    a ++ b ++ c ++ d ++ e ++ f ++ g
+    a ++ b ++ c ++ decimalLower ++ d ++ e ++ f ++ g
   }
 
   def lazyEnumeration : Seq[Plugin.Action] = {

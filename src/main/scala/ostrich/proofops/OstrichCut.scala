@@ -38,7 +38,7 @@ import ap.proof.goal.Goal
 import ap.proof.theoryPlugins.Plugin
 import ap.terfor.linearcombination.LinearCombination
 import ap.terfor.preds.{Atom, PredConj}
-import ap.terfor.{Term, TermOrder, ConstantTerm}
+import ap.terfor.{Term, TermOrder, ConstantTerm, Formula}
 import ap.terfor.conjunctions.Conjunction
 import ap.theories.TheoryRegistry
 import ap.types.SortedPredicate
@@ -250,13 +250,52 @@ class OstrichCut(val theory : OstrichStringTheory)
         predConj.positiveLitsWithPred(str_in_re_id)
           .filter(_.head == stringVarLC)
           .toSeq
-      // TODO: this will not catch all relevant assumptions:
-      // the lowerBound/upperBound functions might rely on further formulas
+      // _(0) is a linear combination: compare it with stringVarLC, not the
+      // bare constant stringVar (that comparison is never true, so the
+      // length literal was always dropped from the axiom)
       val lcons =
         predConj.positiveLitsWithPred(_str_len)
-          .filter(_(0) == stringVar)
+          .filter(_(0) == stringVarLC)
           .toSeq
-      List(Plugin.CloseByAxiom(rcons ++ lcons, theory))
+      // The search above used length bounds that reducer.lowerBound and
+      // reducer.upperBound derive from the goal's arithmetic facts. Without
+      // those facts the axiom is not valid on its own (e.g. y in a*, y != a,
+      // ..., y != a^12 is satisfiable by a^13, but not under |y| <= 12), so
+      // they are listed as assumptions too. Only facts connected to the
+      // length term through shared constants can bound it: facts over
+      // other constants do not change its possible values (unless they are
+      // inconsistent on their own, which closes the goal anyway).
+      val arith = goal.facts.arithConj
+      val bounds : List[Formula] = strLenMap.get(stringVarLC) match {
+        case None => List()
+        case Some(lenTerm) => {
+          val atoms : Vector[(LinearCombination, Int)] =
+            (arith.positiveEqs.iterator.map(lc => (lc, 0)) ++
+             arith.negativeEqs.iterator.map(lc => (lc, 1)) ++
+             arith.inEqs.iterator.map(lc => (lc, 2))).toVector
+          val relevant = new MHashSet[ConstantTerm]
+          relevant ++= lenTerm.constants
+          val chosen = new MHashSet[Int]
+          var changed = true
+          while (changed) {
+            changed = false
+            for (((lc, _), i) <- atoms.zipWithIndex)
+              if (!(chosen contains i) && (lc.constants exists relevant)) {
+                chosen += i
+                relevant ++= lc.constants
+                changed = true
+              }
+          }
+          (for (((lc, kind), i) <- atoms.zipWithIndex.toList;
+                if chosen contains i)
+           yield (kind match {
+             case 0 => lc === 0
+             case 1 => lc =/= 0
+             case _ => lc >= 0
+           }) : Formula)
+        }
+      }
+      List(Plugin.CloseByAxiom(rcons ++ lcons ++ bounds, theory))
     }
   }
 
