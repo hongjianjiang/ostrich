@@ -439,6 +439,15 @@ class OstrichReducer protected[ostrich]
           import LinearCombination.Constant
           import strDatabase.IntEncodedString
           (a(0), a(1), a(2), a(3)) match {
+            // Fully ground: evaluated with the SMT-LIB semantics and logged,
+            // so that the value appears as a theory axiom in certificates.
+            case (IntEncodedString(bigStr), IntEncodedString(searchStr),
+                  Constant(IdealInt(startIndex)), result) =>
+              val value =
+                if (startIndex < 0 || startIndex > bigStr.size) -1
+                else bigStr.indexOf(searchStr, startIndex)
+              rewriteLogging(a, result === value)
+
             case (_, _, UpperBoundedTerm(b), result) if b < 0 =>
               result === -1
 

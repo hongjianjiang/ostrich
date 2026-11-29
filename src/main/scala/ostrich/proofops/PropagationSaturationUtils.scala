@@ -68,14 +68,16 @@ trait PropagationSaturationUtils {
     re_from_str, re_from_ecma2020, re_from_ecma2020_flags,
     re_case_insensitive, str_prefixof, str_suffixof, re_none,
     re_all, re_allchar,
-    re_charrange, re_++, re_union, re_inter, re_diff, re_*, re_*?, re_+,
+    re_charrange, re_range, re_from_automaton,
+    re_++, re_union, re_inter, re_diff, re_*, re_*?, re_+,
     re_+?, re_opt, re_opt_?, re_comp, re_loop, re_loop_?, re_eps,
     re_capture, re_reference, re_begin_anchor, re_end_anchor, FunPred,
     strDatabase
   }
 
   val rexOps : Set[IFunction] = Set(
-    re_none, re_all, re_allchar, re_charrange, re_++, re_union,
+    re_none, re_all, re_allchar, re_charrange, re_range,
+    re_from_automaton, re_++, re_union,
     re_inter, re_diff, re_*, re_*?, re_+, re_+?, re_opt, re_opt_?,
     re_comp, re_loop, re_loop_?, re_eps, str_to_re, re_from_str,
     re_capture, re_reference, re_begin_anchor, re_end_anchor,
@@ -83,6 +85,17 @@ trait PropagationSaturationUtils {
   )
 
   val autDatabase = theory.autDatabase
+
+  /** RegexExtractor resolves regex-valued arguments using these goal facts.
+   *  A propagation proof axiom must carry the same facts as assumptions;
+   *  otherwise it would claim validity for arbitrary regex arguments. */
+  def regexDefinitionAssumptions(goal : Goal) : Seq[Atom] =
+    goal.facts.predConj.positiveLits.iterator.filter { atom =>
+      atom.pred match {
+        case FunPred(function) => rexOps contains function
+        case _ => false
+      }
+    }.toSeq
 
   protected final case class PropagationCacheKey(
     funAppAtoms : Vector[Atom],

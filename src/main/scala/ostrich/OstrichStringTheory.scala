@@ -411,7 +411,8 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
       lazy val predToEq =
         new OstrichPredtoEqConverter(goal, OstrichStringTheory.this, theoryFlags)
 
-      goalState(goal) match {
+      val state = goalState(goal)
+      val actions = state match {
 
         case Plugin.GoalState.Eager =>
           strInReTranslator.handleGoal(goal)           elseDo
@@ -434,6 +435,10 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
           cutter.handleGoal(goal, true)
 
       }
+      if (sys.env.contains("OSTRICH_GOAL_TRACE"))
+        Console.err.println("OSTRICH_GOAL_TRACE state=" + state +
+                            " facts=" + goal.facts + " actions=" + actions)
+      actions
     }
 
   })

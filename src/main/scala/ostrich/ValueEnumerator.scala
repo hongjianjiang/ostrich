@@ -39,6 +39,7 @@ import ap.terfor.{TerForConvenience, Term, Formula, TermOrder}
 import ap.terfor.conjunctions.Conjunction
 import ap.terfor.preds.{Predicate, Atom}
 import ap.terfor.linearcombination.LinearCombination
+import ap.terfor.inequalities.InEqConj
 import ap.proof.goal.Goal
 import ap.proof.theoryPlugins.{Plugin, TheoryProcedure}
 import ap.parser.IFunction
@@ -125,7 +126,7 @@ class IntValueEnumTheory(name               : String,
         List(Plugin.CutSplit(enumTerm <= mid, List(), List()))
       } else {
         List(Plugin.AxiomSplit(
-               List(), // TODO!
+               for (lc <- lbAss ++ ubAss) yield InEqConj(lc, order),
                for (k <- IdealRange(lb, ub + 1)) yield {
                  (conj(enumTerm === k), List())
                },

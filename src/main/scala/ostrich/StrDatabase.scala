@@ -109,6 +109,41 @@ class StrDatabase(theory : OstrichStringTheory) {
    */
   def id2List(id : Int) : List[Int] = StringTheory.term2List(id2ITerm(id))
 
+  /** Diagnostic snapshot of concrete string IDs used in proof traces. */
+  def snapshotStrings : Seq[(Int, List[Int])] = synchronized {
+    id2StrMap.keys.toSeq.sorted.map(id => (id, id2List(id)))
+  }
+
+  /** Resolve only already-concrete entries. Unlike id2ITerm, this diagnostic
+   *  lookup never allocates a value for an unknown ID. */
+  private def concreteExportTerm(id : Int, seen : Set[Int]) : Option[ITerm] =
+    if (seen contains id) {
+      None
+    } else {
+      id2StrMap.get(id) match {
+        case Some(t@IFunApp(`str_empty`, _)) => Some(t)
+        case Some(IFunApp(`str_cons`, Seq(head, IIntLit(IdealInt(tail))))) =>
+          concreteExportTerm(tail, seen + id).map {
+            t => str_cons(theory.int2Char(head), t)
+          }
+        case _ => None
+      }
+    }
+
+  /** Untrusted evidence for source-bound proof replay, also when no automata
+   *  intersection event is emitted. Called after each concrete ID insertion. */
+  private def exportStringId(id : Int) : Unit =
+    for (path <- sys.env.get("OSTRICH_STRINGS_JSONL");
+         term <- concreteExportTerm(id, Set.empty)) {
+      val line = "{\"kind\":\"stringId\",\"id\":" + id +
+                 ",\"chars\":[" + StringTheory.term2List(term).mkString(",") + "]}\n"
+      java.nio.file.Files.write(
+        java.nio.file.Paths.get(path),
+        line.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+        java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.APPEND)
+    }
+
   /**
    * Enumerate prefix-suffix pairs for the given string by splitting
    * the string into two parts in all possible ways.
@@ -215,6 +250,7 @@ class StrDatabase(theory : OstrichStringTheory) {
                                 {
                                   val id = nextFreeId
                                   id2StrMap.put(id, atomicStr)
+                                  exportStringId(id)
                                   id
                                 })
     }
@@ -249,6 +285,7 @@ class StrDatabase(theory : OstrichStringTheory) {
 
       str2IdMap.put(str_cons(c, emptyStrId), id)
       id2StrMap.put(id, str_cons(c, emptyStrId))
+      exportStringId(id)
 
       str_cons(c, str_empty())
     }

@@ -141,6 +141,15 @@ class AutDatabase(theory : OstrichStringTheory,
     emptyIntersections    += Set(emptyLangId)
   }
 
+  // Preserve a final, untrusted snapshot even when proof search never asks for
+  // an empty-intersection test. The external checker validates graph meanings.
+  Runtime.getRuntime.addShutdownHook(new Thread(new Runnable {
+    def run() : Unit = synchronized {
+      recordAutomataSnapshot(id2Aut.keySet.toSet, "automataSnapshot",
+                            "OSTRICH_AUTOMATA_SNAPSHOT_JSONL")
+    }
+  }))
+
   /**
    * Query the id of a regular expression.
    */
@@ -354,6 +363,92 @@ class AutDatabase(theory : OstrichStringTheory,
     else
       None
 
+  /** Diagnostic export of the exact IDs and automata behind a successful
+   *  intersection check. This is runtime evidence, not a checked definition
+   *  of the corresponding input regular expressions. */
+  private def recordAutomataSnapshot(ids : Set[Int], kind : String,
+                                     envKey : String = "OSTRICH_AUTOMATA_JSONL") : Unit =
+    sys.env.get(envKey) foreach { path =>
+      def quote(s : String) : String = {
+        val b = new StringBuilder("\"")
+        for (c <- s) c match {
+          case '"'  => b.append("\\\"")
+          case '\\' => b.append("\\\\")
+          case '\n' => b.append("\\n")
+          case '\r' => b.append("\\r")
+          case '\t' => b.append("\\t")
+          case c if c < ' ' => b.append("\\u%04x".format(c.toInt))
+          case c => b.append(c)
+        }
+        b.append('"').toString
+      }
+      // OSTRICH's automata use 16-bit labels, but SMT-LIB 2.6 characters are
+      // the code points 0 to 0x2FFFF. An edge ending at the largest 16-bit
+      // label is exported as ending at 0x2FFFF, so the exported automaton
+      // also accepts the characters OSTRICH cannot represent. The certificate
+      // checker re-checks every exported automaton over the full alphabet.
+      def exportUpper(upper : Char) : Int =
+        if (upper == Char.MaxValue) 0x2FFFF else upper.toInt
+      val entries = ids.toSeq.sorted.map { id =>
+        val regex = id2Regex.get(id).map(r => quote(r.toString)).getOrElse("null")
+        val (automaton, graph) = id2Aut.get(id) match {
+          case Some(a : AtomicStateAutomaton) =>
+            val states = a.states.toSeq
+            val indices = states.zipWithIndex.toMap
+            val accepted = a.acceptingStates.toSeq.map(indices).sorted
+            val edges = a.transitions.map {
+              case (from, (lower : Char, upper : Char), to) =>
+                "[" + indices(from) + "," + indices(to) + "," +
+                lower.toInt + "," + exportUpper(upper) + "]"
+            }.toSeq
+            val graph = "{\"stateCount\":" + states.size +
+              ",\"initial\":" + indices(a.initialState) +
+              ",\"accepting\":[" + accepted.mkString(",") +
+              "],\"transitions\":[" + edges.mkString(",") + "]}"
+            (quote(ostrich.AutomatonParser.toString(a)), graph)
+          case _ => ("null", "null")
+        }
+        "{\"id\":" + id + ",\"regex\":" + regex +
+        ",\"automaton\":" + automaton +
+        ",\"graph\":" + graph + "}"
+      }
+      val regexBindings = id2Regex.toSeq.sortBy(_._1).map {
+        case (id, regexTerm) =>
+          val graph = id2Aut.get(id) match {
+            case Some(a : AtomicStateAutomaton) =>
+              val states = a.states.toSeq
+              val indices = states.zipWithIndex.toMap
+              val accepted = a.acceptingStates.toSeq.map(indices).sorted
+              val edges = a.transitions.map {
+                case (from, (lower : Char, upper : Char), to) =>
+                  "[" + indices(from) + "," + indices(to) + "," +
+                  lower.toInt + "," + exportUpper(upper) + "]"
+              }.toSeq
+              "{\"stateCount\":" + states.size +
+                ",\"initial\":" + indices(a.initialState) +
+                ",\"accepting\":[" + accepted.mkString(",") +
+                "],\"transitions\":[" + edges.mkString(",") + "]}"
+            case _ => "null"
+          }
+          "{\"id\":" + id + ",\"regex\":" + quote(regexTerm.toString) +
+          ",\"graph\":" + graph + "}"
+      }
+      val strings = theory.strDatabase.snapshotStrings.map {
+        case (id, chars) =>
+          "{\"id\":" + id + ",\"chars\":[" +
+          chars.mkString(",") + "]}"
+      }
+      val line = "{\"kind\":\"" + kind + "\",\"entries\":[" +
+                 entries.mkString(",") + "],\"regexBindings\":[" +
+                 regexBindings.mkString(",") + "],\"strings\":[" +
+                 strings.mkString(",") + "]}\n"
+      java.nio.file.Files.write(
+        java.nio.file.Paths.get(path),
+        line.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+        java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.APPEND)
+    }
+
   /**
    * Check whether the automata with the given ids have empty intersection.
    * If no automata with the given ids exist in the database, the method
@@ -363,7 +458,9 @@ class AutDatabase(theory : OstrichStringTheory,
     val auts =
       synchronized {
         cachedEmptyIntersection(ids) match {
-          case Some(result) => return result
+          case Some(result) =>
+            if (result) recordAutomataSnapshot(ids, "emptyIntersection")
+            return result
           case None => ids.toSeq.sorted.map(id => id2Aut.get(id).get)
         }
       }
@@ -371,7 +468,7 @@ class AutDatabase(theory : OstrichStringTheory,
     val consistent = AutomataUtils.areConsistentAutomata(auts)
 
     synchronized {
-      cachedEmptyIntersection(ids).getOrElse {
+      val result = cachedEmptyIntersection(ids).getOrElse {
         if (consistent) {
           nonEmptyIntersections += ids
 //        printSMTLIB(ids, true)
@@ -382,6 +479,8 @@ class AutDatabase(theory : OstrichStringTheory,
           true
         }
       }
+      if (result) recordAutomataSnapshot(ids, "emptyIntersection")
+      result
     }
   }
 
