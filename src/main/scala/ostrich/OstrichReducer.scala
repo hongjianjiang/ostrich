@@ -468,22 +468,25 @@ class OstrichReducer protected[ostrich]
           }
         }
 
+        // Certificates: these rewrites are logged as theory computations,
+        // like the cases above, so that a proof does not close on an
+        // unrecorded formula.
         case FunPred(`str_replace` | `str_replaceall`) if a(1) == a(2) =>
-          a(0) === a(3)
+          rewriteLogging(a, a(0) === a(3))
 
         case FunPred(`str_replace`) if a(0) == a(1) =>
-          a(2) === a(3)
+          rewriteLogging(a, a(2) === a(3))
 
         case FunPred(`str_replace` | `str_replaceall`)
             if isConcrete(a(0)) && isConcrete(a(1)) &&
                !(term2ListGet(a(0)) containsSlice term2ListGet(a(1))) =>
-          a(0) === a(3)
+          rewriteLogging(a, a(0) === a(3))
 
         case FunPred(`str_replace`) if hasValue(a(1), List()) =>
-          _str_++(List(a(2), a(0), a(3)))
+          rewriteLogging(a, _str_++(List(a(2), a(0), a(3))))
 
         case FunPred(`str_replaceall`) if hasValue(a(1), List()) =>
-          a(0) === a(3)
+          rewriteLogging(a, a(0) === a(3))
 
         case FunPred(`str_replace`) if {
           val concatLits = predConj.positiveLitsWithPred(_str_++)
@@ -530,13 +533,21 @@ class OstrichReducer protected[ostrich]
           extendedFunTranslator(a) match {
             case Some((op, args, res)) if (args forall isConcrete) => {
               val argStrs = args map term2ListGet
+              // The rewrite is logged only when the atom determines the
+              // function by itself (all arguments but the result are string
+              // literals); otherwise the function depends on other facts,
+              // e.g. regex definitions, which would be missing premises.
+              val selfContained =
+                (0 until (a.length - 1)) forall (i => isConcrete(a(i)))
+              def log(result : Formula) : Formula =
+                if (selfContained) rewriteLogging(a, result) else result
               op().eval(argStrs) match {
                 case Some(resStr) =>
-                  res === list2Id(resStr)
+                  log(res === list2Id(resStr))
                 case None =>
                   // If the function is not defined for the given concrete
                   // arguments, the atom cannot be satisfied.
-                  Conjunction.FALSE
+                  log(Conjunction.FALSE)
               }
             }
             case _ =>
