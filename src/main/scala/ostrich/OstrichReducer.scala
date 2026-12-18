@@ -539,8 +539,37 @@ class OstrichReducer protected[ostrich]
               // e.g. regex definitions, which would be missing premises.
               val selfContained =
                 (0 until (a.length - 1)) forall (i => isConcrete(a(i)))
+              // Certificates: for the capture-group replacements, whose
+              // pattern and replacement are regexes built by `re.range` and
+              // `str.to_re` from literals, the regex definitions are logged
+              // as further premises of the rewrite.
+              lazy val regexPremises : Option[List[Atom]] = {
+                val name = a.pred.name
+                if (name.startsWith("str.replace_cg")) {
+                  val defs = predConj.positiveLits filter { b =>
+                    b.variables.isEmpty &&
+                    (b.pred.name == "re_charrange" || b.pred.name == "str_to_re")
+                  }
+                  val needed =
+                    for (i <- 1 until (a.length - 1)) yield
+                      defs find (b => b.last == a(i))
+                  if (needed forall (_.isDefined))
+                    Some(needed.map(_.get).toList)
+                  else
+                    None
+                } else {
+                  None
+                }
+              }
               def log(result : Formula) : Formula =
-                if (selfContained) rewriteLogging(a, result) else result
+                if (selfContained) rewriteLogging(a, result)
+                else regexPremises match {
+                  case Some(prems) if logger.isLogging => {
+                    logger.otherComputation(a :: prems, result, order, theory)
+                    result
+                  }
+                  case _ => result
+                }
               op().eval(argStrs) match {
                 case Some(resStr) =>
                   log(res === list2Id(resStr))

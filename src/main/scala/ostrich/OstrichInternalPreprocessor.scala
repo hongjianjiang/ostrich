@@ -177,7 +177,15 @@ class OstrichInternalPreprocessor(theory : OstrichStringTheory,
                                      order,
                                      reducerSettings)(res)
 
-    res2
+    // Certificates: when this reduction alone decides the formula, the
+    // decision would not be recorded (the proof would only assume false).
+    // While a certificate is exported, the unreduced formula is kept, so that
+    // the same reduction happens inside the proof search and is logged.
+    if ((res2.isTrue || res2.isFalse) && !(res.isTrue || res.isFalse) &&
+        sys.env.contains("PRINCESS_CERT_TREE_JSON"))
+      res
+    else
+      res2
 
   }
 
