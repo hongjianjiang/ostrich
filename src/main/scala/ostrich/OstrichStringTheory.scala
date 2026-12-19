@@ -49,7 +49,7 @@ import ostrich.proofops.{
 }
 import ap.Signature
 import ap.basetypes.IdealInt
-import ap.parser.{IExpression, IFormula, IFunApp, IFunction, ITerm}
+import ap.parser.{IExpression, IFormula, IFunApp, IFunction, ITerm, IBoolLit}
 import IExpression.Predicate
 import ap.theories.strings._
 import ap.theories.{Incompleteness, ModuloArithmetic, Theory, TheoryRegistry}
@@ -509,11 +509,44 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
   override def iPreprocess(f : IFormula, signature : Signature)
                           : (IFormula, Signature) = {
     val visitor0 = new OstrichFactorizer   (this)
-    val visitor1 = new OstrichPreprocessor (this)
     val visitor2 = new OstrichRegexEncoder (this)
     val visitor3 = new OstrichStringEncoder(this)
 
-    (visitor3(visitor2(visitor1(visitor0(f)))), signature)
+    def run(shortcuts : Boolean) : IFormula =
+      visitor3(visitor2(new OstrichPreprocessor(this, shortcuts)(visitor0(f))))
+
+    // Certificates: when the preprocessor's shortcuts (`str.contains(x, x)`,
+    // `x ++ ""`) decide the whole formula, the decision would not be recorded
+    // (the proof would only assume false). While a certificate is exported,
+    // the formula is then preprocessed without them, so that the proof search
+    // makes and records the same step.
+    def foldGround(g : IFormula) : IFormula = {
+      import ap.parser._
+      g match {
+        case IBinFormula(j, a, b) => IBinFormula(j, foldGround(a), foldGround(b))
+        case INot(a)              => INot(foldGround(a))
+        case INamedPart(n, a)     => INamedPart(n, foldGround(a))
+        case IEquation(IIntLit(a), IIntLit(b)) => IBoolLit(a == b)
+        case IIntFormula(IIntRelation.EqZero, IIntLit(a)) => IBoolLit(a.isZero)
+        case h => h
+      }
+    }
+    def decided(g : IFormula) : Boolean =
+      ap.parser.PartialEvaluator(foldGround(g)) match {
+        case IBoolLit(_)                          => true
+        case ap.parser.INamedPart(_, IBoolLit(_)) => true
+        case _                                    => false
+      }
+
+    val withShortcuts = run(true)
+    val result =
+      if (sys.env.contains("PRINCESS_CERT_TREE_JSON") &&
+          decided(withShortcuts) && !decided(f))
+        run(false)
+      else
+        withShortcuts
+
+    (result, signature)
   }
 
   override val reducerPlugin = new OstrichReducerFactory(this)

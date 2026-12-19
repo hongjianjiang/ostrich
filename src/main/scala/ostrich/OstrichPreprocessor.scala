@@ -43,7 +43,10 @@ import scala.collection.mutable.ArrayBuffer
 /**
  * Pre-processor for reducing some operators to more basic ones.
  */
-class OstrichPreprocessor(theory : OstrichStringTheory)
+class OstrichPreprocessor(theory : OstrichStringTheory,
+                          // false: keep `x ++ ""` and `str.contains(x, x)`
+                          // (certificates, see OstrichStringTheory.iPreprocess)
+                          shortcuts : Boolean = true)
       extends ContextAwareVisitor[Unit, IExpression] {
 
   import IExpression._
@@ -86,7 +89,7 @@ class OstrichPreprocessor(theory : OstrichStringTheory)
       IBoolLit(true)
     }
 
-    case (IAtom(`str_contains`, _), Seq(x,y)) if (x == y) => {
+    case (IAtom(`str_contains`, _), Seq(x,y)) if (x == y && shortcuts) => {
       IBoolLit(true)
     }
 
@@ -244,8 +247,8 @@ class OstrichPreprocessor(theory : OstrichStringTheory)
       )))
     }
 
-    case (IFunApp(`str_++`, _), Seq(ConcreteString(""), t)) => t
-    case (IFunApp(`str_++`, _), Seq(t, ConcreteString(""))) => t
+    case (IFunApp(`str_++`, _), Seq(ConcreteString(""), t)) if shortcuts => t
+    case (IFunApp(`str_++`, _), Seq(t, ConcreteString(""))) if shortcuts => t
 
     case (IFunApp(`str_++`, _),
           Seq(ConcreteString(str1), ConcreteString(str2))) =>
