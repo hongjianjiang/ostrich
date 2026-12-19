@@ -516,7 +516,8 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
       visitor3(visitor2(new OstrichPreprocessor(this, shortcuts)(visitor0(f))))
 
     // Certificates: when the preprocessor's shortcuts (`str.contains(x, x)`,
-    // `x ++ ""`) decide the whole formula, the decision would not be recorded
+    // `str.prefixof(x, x)`, `str.suffixof(x, x)`, `x ++ ""`) decide the whole
+    // formula, the decision would not be recorded
     // (the proof would only assume false). While a certificate is exported,
     // the formula is then preprocessed without them, so that the proof search
     // makes and records the same step.

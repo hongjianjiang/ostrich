@@ -44,7 +44,8 @@ import scala.collection.mutable.ArrayBuffer
  * Pre-processor for reducing some operators to more basic ones.
  */
 class OstrichPreprocessor(theory : OstrichStringTheory,
-                          // false: keep `x ++ ""` and `str.contains(x, x)`
+                          // false: keep `x ++ ""`, `str.contains(x, x)`,
+                          // `str.prefixof(x, x)` and `str.suffixof(x, x)`
                           // (certificates, see OstrichStringTheory.iPreprocess)
                           shortcuts : Boolean = true)
       extends ContextAwareVisitor[Unit, IExpression] {
@@ -81,11 +82,11 @@ class OstrichPreprocessor(theory : OstrichStringTheory,
       str_in_re(bigStr, asRE)
     }
 
-    case (IAtom(`str_prefixof`, _), Seq(x,y)) if (x == y) => {
+    case (IAtom(`str_prefixof`, _), Seq(x,y)) if (x == y && shortcuts) => {
         IBoolLit(true)
     }
 
-    case (IAtom(`str_suffixof`, _), Seq(x,y)) if (x == y) => {
+    case (IAtom(`str_suffixof`, _), Seq(x,y)) if (x == y && shortcuts) => {
       IBoolLit(true)
     }
 

@@ -142,7 +142,14 @@ class OstrichPredtoEqConverter(goal : Goal,
   }
 
 
-  def reduceNegPrefixToEquation(t : Atom) : Seq[Plugin.Action] = {
+  def reduceNegPrefixToEquation(t : Atom) : Seq[Plugin.Action] =
+    if (t(0) == t(1))
+      // !str_prefixof(x, x) contradicts the axiom str_prefixof(x, x)
+      List(Plugin.AddAxiom(Seq(!conj(t)), Conjunction.FALSE, theory))
+    else
+      reduceNegPrefixToEquation1(t)
+
+  private def reduceNegPrefixToEquation1(t : Atom) : Seq[Plugin.Action] = {
     /**
      * Extract the left variable x and the right variable y
      * Create 5 new vars, a,b,b',c,c'
@@ -181,7 +188,14 @@ class OstrichPredtoEqConverter(goal : Goal,
   }
 
 
-  def reduceNegSuffixToEquation(t : Atom) : Seq[Plugin.Action] = {
+  def reduceNegSuffixToEquation(t : Atom) : Seq[Plugin.Action] =
+    if (t(0) == t(1))
+      // !str_suffixof(x, x) contradicts the axiom str_suffixof(x, x)
+      List(Plugin.AddAxiom(Seq(!conj(t)), Conjunction.FALSE, theory))
+    else
+      reduceNegSuffixToEquation1(t)
+
+  private def reduceNegSuffixToEquation1(t : Atom) : Seq[Plugin.Action] = {
     /**
      * Extract the left variable x and the right variable y
      * Create 5 new vars, a,b,b',c,c'

@@ -114,6 +114,9 @@ class OstrichNielsenSplitter(goal : Goal,
   }
 
 
+  def lengthKnown(t : LinearCombination) : Boolean =
+    strDatabase.isConcrete(t) || (lengthMap contains t)
+
   def eval(t           : LinearCombination,
            lengthModel : ReduceWithConjunction) : Int = {
     import TerForConvenience._
@@ -234,11 +237,16 @@ class OstrichNielsenSplitter(goal : Goal,
                       len,
                       concatLit(1) :: rightTerms,
                       leftMost)
-            genPoints(concatLit(1),
-                      concatLit(0) :: leftTerms,
-                      len + lengthFor(concatLit(0)),
-                      rightTerms,
-                      false)
+            // A point whose left length is unknown would be keyed by a
+            // wrong length (`lengthFor` gives 0 without a length literal),
+            // and `decompEquation` would then equate terms of different
+            // lengths: such points are left out.
+            if (lengthKnown(concatLit(0)))
+              genPoints(concatLit(1),
+                        concatLit(0) :: leftTerms,
+                        len + lengthFor(concatLit(0)),
+                        rightTerms,
+                        false)
           }
           case _ =>
             if (!leftMost)
@@ -247,7 +255,8 @@ class OstrichNielsenSplitter(goal : Goal,
       }
 
     genPoints(lit(0), List(),       LinearCombination.ZERO, List(lit(1)), true)
-    genPoints(lit(1), List(lit(0)), lengthFor(lit(0)),      List(),       false)
+    if (lengthKnown(lit(0)))
+      genPoints(lit(1), List(lit(0)), lengthFor(lit(0)),      List(),       false)
 
     points.toSeq
   }
