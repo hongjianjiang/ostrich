@@ -155,11 +155,31 @@ class AutDatabase(theory : OstrichStringTheory,
    */
   def regex2Id(regexTerm : ITerm) : Int =
     synchronized {
-      regexes.get(regexTerm) match {
+      val id = regexes.get(regexTerm) match {
         case None     => addRegex(regexTerm)
         case Some(id) => id
       }
+      if (keepRegexesApart && id2Regex.get(id).exists(_ != regexTerm))
+        regexesApart.getOrElseUpdate(regexTerm, {
+          val fresh = nextId
+          nextId = nextId + 1
+          id2Aut.put(fresh, id2Aut(id))
+          id2Regex.put(fresh, regexTerm)
+          fresh
+        })
+      else
+        id
     }
+
+  /**
+   * Certificates: while set, a regular expression whose language already
+   * has the id of another expression gets an id of its own (with the same
+   * automaton), so that preprocessing does not decide the equivalence of
+   * the two expressions unrecorded (`OstrichStringTheory.iPreprocess`).
+   * Distinct ids may then denote the same language.
+   */
+  var keepRegexesApart = false
+  private val regexesApart = new MHashMap[ITerm, Int]
 
   /**
    * Add a regex that is not yet in the <code>regex2Id</code> map.

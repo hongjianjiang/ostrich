@@ -523,6 +523,7 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
     def foldGround(g : IFormula) : IFormula = {
       import ap.parser._
       g match {
+        case IBinFormula(IBinJunctor.Eqv, a, b) if a == b => IBoolLit(true)
         case IBinFormula(j, a, b) => IBinFormula(j, foldGround(a), foldGround(b))
         case INot(a)              => INot(foldGround(a))
         case INamedPart(n, a)     => INamedPart(n, foldGround(a))
@@ -538,12 +539,21 @@ class OstrichStringTheory(transducers : Seq[(String, Transducer)],
         case _                                    => false
       }
 
+    // Likewise when the automaton database gives two regular expressions of
+    // the same language one id (`str.in_re(x, r) <-> str.in_re(x, s)` becomes
+    // `a <-> a`): the formula is then preprocessed with distinct ids.
+    def apart : IFormula = {
+      autDatabase.keepRegexesApart = true
+      try run(false) finally autDatabase.keepRegexesApart = false
+    }
+
     val withShortcuts = run(true)
     val result =
       if (sys.env.contains("PRINCESS_CERT_TREE_JSON") &&
-          decided(withShortcuts) && !decided(f))
-        run(false)
-      else
+          decided(withShortcuts) && !decided(f)) {
+        val noShortcuts = run(false)
+        if (decided(noShortcuts)) apart else noShortcuts
+      } else
         withShortcuts
 
     (result, signature)
