@@ -114,6 +114,9 @@ class OstrichNielsenSplitter(goal : Goal,
   }
 
 
+  def lengthKnown(t : LinearCombination) : Boolean =
+    strDatabase.isConcrete(t) || (lengthMap contains t)
+
   def eval(t           : LinearCombination,
            lengthModel : ReduceWithConjunction) : Int = {
     import TerForConvenience._
@@ -234,11 +237,16 @@ class OstrichNielsenSplitter(goal : Goal,
                       len,
                       concatLit(1) :: rightTerms,
                       leftMost)
-            genPoints(concatLit(1),
-                      concatLit(0) :: leftTerms,
-                      len + lengthFor(concatLit(0)),
-                      rightTerms,
-                      false)
+            // A point whose left length is unknown would be keyed by a
+            // wrong length (`lengthFor` gives 0 without a length literal),
+            // and `decompEquation` would then equate terms of different
+            // lengths: such points are left out.
+            if (lengthKnown(concatLit(0)))
+              genPoints(concatLit(1),
+                        concatLit(0) :: leftTerms,
+                        len + lengthFor(concatLit(0)),
+                        rightTerms,
+                        false)
           }
           case _ =>
             if (!leftMost)
@@ -247,7 +255,8 @@ class OstrichNielsenSplitter(goal : Goal,
       }
 
     genPoints(lit(0), List(),       LinearCombination.ZERO, List(lit(1)), true)
-    genPoints(lit(1), List(lit(0)), lengthFor(lit(0)),      List(),       false)
+    if (lengthKnown(lit(0)))
+      genPoints(lit(1), List(lit(0)), lengthFor(lit(0)),      List(),       false)
 
     points.toSeq
   }
@@ -582,11 +591,22 @@ class OstrichNielsenSplitter(goal : Goal,
 
       import TerForConvenience._
       implicit val o = order
+      // The split rests on the length literal `str_len(zeroSym, l)`, so that
+      // literal is its assumption; otherwise the exported axiom
+      // `zeroSym = "" | l > 0` is false as printed. Without a length literal,
+      // split on emptiness itself.
+      val zeroLengthLits = lengthLits filter (_(0) == zeroSym)
       List(
-        Plugin.AxiomSplit(List(),
-                          List((zeroSym === strDatabase.str2Id(""), List()),
-                               (lengthFor(zeroSym) > 0,             List())),
-                          theory)
+        if (zeroLengthLits.nonEmpty)
+          Plugin.AxiomSplit(zeroLengthLits.take(1),
+                            List((zeroSym === strDatabase.str2Id(""), List()),
+                                 (zeroLengthLits.head(1) > 0,         List())),
+                            theory)
+        else
+          Plugin.AxiomSplit(List(),
+                            List((zeroSym === strDatabase.str2Id(""), List()),
+                                 (zeroSym =/= strDatabase.str2Id(""), List())),
+                            theory)
       )
     } else {
       val split    = chooseSplit(splitLit1, splitLit2, lengthRed)
